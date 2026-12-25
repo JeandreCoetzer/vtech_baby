@@ -16,7 +16,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.vtech_baby import manager as mgr
 from custom_components.vtech_baby.const import (
-    CONF_ACCOUNT, CONF_AUTHKEY, CONF_AV_PASSWORD, CONF_MAC, CONF_PLAIN, CONF_QR, CONF_SDK_DIR, CONF_UID, DOMAIN,
+    CONF_ACCOUNT, CONF_AUTHKEY, CONF_AV_PASSWORD, CONF_HOST, CONF_MAC, CONF_PLAIN, CONF_QR, CONF_SDK_DIR, CONF_UID, DOMAIN,
     COMPATIBILITY_URL, CREDENTIALS_URL, ISSUES_URL,
 )
 from custom_components.vtech_baby.vtech_lan import provision
@@ -479,6 +479,24 @@ async def test_typed_credentials_bad_uid_stays_on_the_form(hass: HomeAssistant, 
     assert r["type"] is FlowResultType.FORM and r["step_id"] == "manual"
     assert r["errors"] == {CONF_UID: "invalid_uid"}
     assert not fake.connects
+
+
+async def test_typed_address_goes_through_the_relay_and_can_be_cleared(hass: HomeAssistant, fake):
+    r = await start(hass, "manual")
+    typed = {CONF_UID: UID, CONF_AV_PASSWORD: "Pw0rdXyz"}
+    r = await hass.config_entries.flow.async_configure(r["flow_id"], {**typed, CONF_HOST: "8.8.8.8"})
+    assert r["errors"] == {CONF_HOST: "invalid_host"} and not fake.connects
+    r = await hass.config_entries.flow.async_configure(r["flow_id"], {**typed, CONF_HOST: " 192.168.1.50 "})
+    assert r["type"] is FlowResultType.CREATE_ENTRY and r["data"][CONF_HOST] == "192.168.1.50"
+    await hass.async_block_till_done()
+    entry = r["result"]
+    assert {c["peer_hint"] for c in fake.connects} == {"127.0.0.1"}     # the test and the session
+    r = await update_flow(hass, await entry.start_reconfigure_flow(hass), "update_manual")
+    r = await hass.config_entries.flow.async_configure(r["flow_id"], {CONF_AV_PASSWORD: "Pw0rdXyz"})
+    assert r["reason"] == "reconfigure_successful"
+    await hass.async_block_till_done()
+    assert entry.data[CONF_HOST] == "" and fake.connects[-1]["peer_hint"] is None
+    await unload(hass, entry)
 
 
 async def test_reconfigure_with_a_qr(hass: HomeAssistant, fake):

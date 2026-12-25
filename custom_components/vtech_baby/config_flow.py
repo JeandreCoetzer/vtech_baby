@@ -25,6 +25,7 @@ from .const import (
     CONF_ACCOUNT,
     CONF_AUTHKEY,
     CONF_AV_PASSWORD,
+    CONF_HOST,
     CONF_MAC,
     CONF_PLAIN,
     CONF_QR,
@@ -40,16 +41,19 @@ from .manager import SetupError, async_load, async_probe
 from .vtech_lan import provision, report
 from .vtech_lan.errors import AuthFailed, PairingMode, Unreachable, VtechError
 from .vtech_lan.hub import Hub
+from .vtech_lan.relay import camera_address
 
 _LOG = logging.getLogger(__name__)
 
 QR_SCHEMA = vol.Schema({vol.Required(CONF_QR): TextSelector(TextSelectorConfig(multiline=True))})
 _PASSWORD = TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD))
-MANUAL_SCHEMA = vol.Schema({vol.Required(CONF_UID): str, vol.Required(CONF_AV_PASSWORD): _PASSWORD})
-PASSWORD_SCHEMA = vol.Schema({vol.Required(CONF_AV_PASSWORD): _PASSWORD})
+MANUAL_SCHEMA = vol.Schema({vol.Required(CONF_UID): str, vol.Required(CONF_AV_PASSWORD): _PASSWORD,
+                            vol.Optional(CONF_HOST): str})
+PASSWORD_SCHEMA = vol.Schema({vol.Required(CONF_AV_PASSWORD): _PASSWORD, vol.Optional(CONF_HOST): str})
 _UID_RE = re.compile(r"[A-Z0-9]{20}")          # the 20-character Kalay UID, upper case
-_NO_REPORT = {"invalid_uid", "wrong_camera", "pairing_mode"}  # errors the user can fix without telling us
-_STAY = {"invalid_uid"}                       # errors the form shows itself; the rest go back to the menu
+# errors the user can fix without telling us
+_NO_REPORT = {"invalid_uid", "invalid_host", "wrong_camera", "pairing_mode"}
+_STAY = {"invalid_uid", "invalid_host"}       # errors the form shows itself; the rest go back to the menu
 _LINKS = {"credentials": CREDENTIALS_URL, "compatibility": COMPATIBILITY_URL, "issues": ISSUES_URL}
 
 
@@ -65,6 +69,7 @@ class VtechBabyConfigFlow(EnhancedSteps, ConfigFlow, domain=DOMAIN):
 
     def __init__(self) -> None:
         self._hub: Hub | None = None
+        self._host = ""                                   # the camera's address on another network
         self._model: str | None = None                    # from the connection test
         self._cameras: list[provision.Credentials] = []   # a QR's cameras not yet configured, to pick from
         self._skipped: list[provision.Skipped] = []        # a QR's cameras that can't be provisioned from it
@@ -111,6 +116,7 @@ class VtechBabyConfigFlow(EnhancedSteps, ConfigFlow, domain=DOMAIN):
     async def async_step_camera(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         errors: dict[str, str] = {}
         if user_input is not None:
+            self._host = ""                               # not one left from a failed typed attempt
             decoded, errors = self._decode(user_input[CONF_QR])
             if errors:
                 await self._async_set_report(errors)
@@ -157,17 +163,19 @@ class VtechBabyConfigFlow(EnhancedSteps, ConfigFlow, domain=DOMAIN):
     async def async_step_manual(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         errors: dict[str, str] = {}
         if user_input is not None:
+            host, errors = _host(user_input)
             uid = user_input[CONF_UID].strip().upper()
             self._qr_report, self._report = [], ""
             if not _UID_RE.fullmatch(uid):
-                errors = {CONF_UID: "invalid_uid"}
-            else:
+                errors[CONF_UID] = "invalid_uid"
+            if not errors:
+                self._host = host
                 result, errors = await self._async_add(_typed(uid, user_input[CONF_AV_PASSWORD]))
                 if result is not None:
                     return result
                 if set(errors.values()) - _STAY:
                     return await self._async_failed(errors, "user")
-        suggested = {CONF_UID: user_input[CONF_UID]} if user_input else {}
+        suggested = {k: user_input[k] for k in (CONF_UID, CONF_HOST) if k in user_input} if user_input else {}
         return self.async_show_form(step_id="manual", errors=errors,
                                     data_schema=self.add_suggested_values_to_schema(MANUAL_SCHEMA, suggested),
                                     description_placeholders={"credentials": CREDENTIALS_URL})
@@ -182,6 +190,8 @@ class VtechBabyConfigFlow(EnhancedSteps, ConfigFlow, domain=DOMAIN):
         if errors:
             return None, errors
         self._pending = (creds.name or f"VTech {creds.uid[-4:]}", _entry_creds(creds))
+        if self._host:
+            self._pending[1][CONF_HOST] = self._host
         if (self._model or "").strip().upper() not in TESTED_MODELS:
             return await self.async_step_untested_model(), {}
         return self.async_create_entry(title=self._pending[0], data=self._pending[1]), {}
@@ -216,6 +226,7 @@ class VtechBabyConfigFlow(EnhancedSteps, ConfigFlow, domain=DOMAIN):
     async def async_step_update_qr(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         errors: dict[str, str] = {}
         entry = self._entry()
+        self._host = entry.data.get(CONF_HOST, "")
         if user_input is not None:
             decoded, errors = self._decode(user_input[CONF_QR])
             if errors:
@@ -246,11 +257,16 @@ class VtechBabyConfigFlow(EnhancedSteps, ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             assert entry.unique_id is not None
             self._qr_report, self._report = [], ""
-            result, errors = await self._async_update(entry, _typed(entry.unique_id, user_input[CONF_AV_PASSWORD]))
-            if result is not None:
-                return result
-            return await self._async_failed(errors, "update")
-        return self.async_show_form(step_id="update_manual", data_schema=PASSWORD_SCHEMA,
+            self._host, errors = _host(user_input)
+            if not errors:
+                result, errors = await self._async_update(
+                    entry, _typed(entry.unique_id, user_input[CONF_AV_PASSWORD]))
+                if result is not None:
+                    return result
+                return await self._async_failed(errors, "update")
+        host = (user_input or entry.data).get(CONF_HOST, "")
+        return self.async_show_form(step_id="update_manual", errors=errors,
+                                    data_schema=self.add_suggested_values_to_schema(PASSWORD_SCHEMA, {CONF_HOST: host}),
                                     description_placeholders={"name": entry.title, "uid": entry.unique_id or ""})
 
     def _entry(self) -> ConfigEntry:
@@ -269,6 +285,8 @@ class VtechBabyConfigFlow(EnhancedSteps, ConfigFlow, domain=DOMAIN):
         if errors:
             return None, errors
         updates = _entry_creds(creds)
+        if self._host or CONF_HOST in entry.data:
+            updates[CONF_HOST] = self._host         # "" clears it: search this network again
         if not creds.mac:
             del updates[CONF_MAC]                   # typed credentials carry none; keep the stored one
         return self.async_update_reload_and_abort(entry, data_updates=updates), {}
@@ -302,7 +320,7 @@ class VtechBabyConfigFlow(EnhancedSteps, ConfigFlow, domain=DOMAIN):
                 return creds, {"base": "module_unavailable"}
         source = "pairing QR" if self._qr_report else "typed UID and AV password"
         try:
-            probe = await async_probe(self.hass, self._hub, _entry_creds(creds))
+            probe = await async_probe(self.hass, self._hub, {**_entry_creds(creds), CONF_HOST: self._host})
         except VtechError as err:
             self._connect_report = report.connect_lines(source=source, tried_plain=creds.plain,
                                                         plain=getattr(err, "plain", None), error=err)
@@ -346,6 +364,15 @@ class VtechBabyConfigFlow(EnhancedSteps, ConfigFlow, domain=DOMAIN):
 def _typed(uid: str, password: str) -> provision.Credentials:
     """Typed credentials: tried as an enhanced camera, which falls back to plain if the camera says so."""
     return provision.Credentials(uid=uid, av_password=password, authkey=provision.derive_authkey(password))
+
+
+def _host(user_input: dict[str, Any]) -> tuple[str, dict[str, str]]:
+    """The typed camera address ("" = none: search this network), and form errors."""
+    text = user_input.get(CONF_HOST, "").strip()
+    try:
+        return (camera_address(text) if text else ""), {}
+    except ValueError:
+        return "", {CONF_HOST: "invalid_host"}
 
 
 def _entry_creds(creds: provision.Credentials) -> dict[str, Any]:

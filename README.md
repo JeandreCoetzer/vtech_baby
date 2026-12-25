@@ -1,3 +1,8 @@
+> **Modified copy.** This is Kasoo/vtech_baby 0.5.2 with an optional camera IP address, for a camera on another
+> network that Home Assistant reaches through a router. Changed: `config_flow.py`, `const.py`, `diagnostics.py`,
+> `manager.py`, `manifest.json`, the English texts and `vtech_lan/session.py`; new: `vtech_lan/relay.py`,
+> `tests/test_relay.py`. Please don't report problems with this copy to the original project.
+
 # VTech Baby Monitor for Home Assistant
 
 An **unofficial** Home Assistant integration for **VTech RM-series** baby monitor cameras. It talks to the

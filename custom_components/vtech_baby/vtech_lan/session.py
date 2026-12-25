@@ -27,8 +27,9 @@ from typing import Any, Callable, NamedTuple
 
 from . import ops, provision
 from .errors import (
-    AuthFailed, PairingMode, ProtocolError, RequestTimeout, SessionGone, VtechError, from_link, is_panic,
+    AuthFailed, PairingMode, ProtocolError, RequestTimeout, SessionGone, Unreachable, VtechError, from_link, is_panic,
 )
+from .relay import LOOPBACK, Relay
 
 _LOG = logging.getLogger(__name__)
 
@@ -388,10 +389,12 @@ class LinkSession(SessionBase):
     backend = "link"
 
     def __init__(self, module: Any, uid: str, authkey: str, password: str, account: str = "admin", *,
-                 peer_hint: str | None = None, plain: bool = False, **kw: Any):
+                 peer_hint: str | None = None, plain: bool = False, host: str = "", **kw: Any):
         super().__init__(uid, authkey, password, account, **kw)
         self._module = module
         self._peer_hint = peer_hint
+        self._host = host                       # the camera's address on another network: go through a relay
+        self._relay: Relay | None = None
         self._plain = plain
         self.link: Any = None
 
@@ -463,10 +466,9 @@ class LinkSession(SessionBase):
         mode (kit 07 §2). The session is closed at once, with nothing sent on it. A failure other than a
         refused login is raised: it says nothing about the credentials."""
         try:
-            link = self._module.connect(
+            link = self._dial(
                 self._uid, "", provision.FACTORY_AV_PASSWORD, provision.AV_ACCOUNT,
-                connect_timeout=float(self.connect_timeout_s), av_timeout=float(self.av_timeout_s),
-                peer_hint=self._peer_hint, plain=True)
+                connect_timeout=float(self.connect_timeout_s), av_timeout=float(self.av_timeout_s), plain=True)
         except self._module.LinkError as e:
             if getattr(e, "kind", "") == "av_auth_failed":
                 return False
@@ -484,15 +486,38 @@ class LinkSession(SessionBase):
             if not is_panic(e):
                 raise
             _LOG.error("%s: vtech-link panicked in close: %s", self.name, e)
+        finally:
+            self._close_relay()
         return True
+
+    def _dial(self, *args: Any, **kw: Any) -> Any:
+        """The module's `connect`: by search, or through a relay to the camera's address if one is set."""
+        if not self._host:
+            return self._module.connect(*args, peer_hint=self._peer_hint, **kw)
+        self._close_relay()
+        try:
+            relay = Relay(self._host)
+        except (OSError, ValueError) as e:
+            raise Unreachable(f"can't open a relay to the camera's address: {e}", call="connect") from e
+        try:
+            link = self._module.connect(*args, peer_hint=LOOPBACK, search_port=relay.port, **kw)
+        except BaseException:
+            relay.close()
+            raise
+        self._relay = relay
+        return link
+
+    def _close_relay(self) -> None:
+        relay, self._relay = self._relay, None
+        if relay is not None:
+            relay.close()
 
     def _connect(self) -> Any:
         # `plain` only when set, so an enhanced connect also works with a module that predates it.
         extra = {"plain": True} if self._plain else {}
-        return self._module.connect(
+        return self._dial(
             self._uid, "" if self._plain else self._authkey, self._password, self._account,
-            connect_timeout=float(self.connect_timeout_s), av_timeout=float(self.av_timeout_s),
-            peer_hint=self._peer_hint, **extra)
+            connect_timeout=float(self.connect_timeout_s), av_timeout=float(self.av_timeout_s), **extra)
 
     def _close_transport(self) -> None:
         if self.link is not None:
@@ -500,6 +525,8 @@ class LinkSession(SessionBase):
                 self._call("close", self.link.close)
             except VtechError:
                 pass
+            finally:
+                self._close_relay()             # after the link's goodbye
 
     def connection_mode(self) -> str | None:
         return "lan" if self.link is not None else None

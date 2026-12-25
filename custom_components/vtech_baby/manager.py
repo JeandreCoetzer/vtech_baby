@@ -33,6 +33,7 @@ from .const import (
     CONF_ACCOUNT,
     CONF_AUTHKEY,
     CONF_AV_PASSWORD,
+    CONF_HOST,
     CONF_PLAIN,
     CONF_UID,
     DOMAIN,
@@ -133,8 +134,10 @@ class ProbeResult:
     path: str | None            # lan / p2p / relay
 
 
-def _probe(hub: Hub, uid: str, authkey: str, password: str, account: str, plain: bool) -> ProbeResult:
-    s = hub.session(uid, authkey, password, account, name=f"probe {uid[-4:]}", keepalive_s=0, plain=plain)
+def _probe(hub: Hub, uid: str, authkey: str, password: str, account: str, plain: bool,
+           host: str = "") -> ProbeResult:
+    s = hub.session(uid, authkey, password, account, name=f"probe {uid[-4:]}", keepalive_s=0, plain=plain,
+                    host=host)
     try:
         dev = s.connect()
         return ProbeResult(dev, s.plain, "" if s.plain else s.authkey, s.connection_mode())
@@ -150,7 +153,7 @@ async def async_probe(hass: HomeAssistant, hub: Hub, creds: dict[str, Any]) -> P
     with `plain` set to the mode the failure happened in."""
     return await hass.async_add_executor_job(
         _probe, hub, creds[CONF_UID], creds[CONF_AUTHKEY], creds[CONF_AV_PASSWORD], creds[CONF_ACCOUNT],
-        creds.get(CONF_PLAIN, False))
+        creds.get(CONF_PLAIN, False), creds.get(CONF_HOST, ""))
 
 
 # ── State ────────────────────────────────────────────────────────────────────
@@ -360,7 +363,7 @@ class CameraManager(DataUpdateCoordinator[CameraState]):
         s: LinkSession
         s = self.hub.session(
             d[CONF_UID], d[CONF_AUTHKEY], d[CONF_AV_PASSWORD], d[CONF_ACCOUNT], media=True,
-            plain=d.get(CONF_PLAIN, False),
+            plain=d.get(CONF_PLAIN, False), host=d.get(CONF_HOST, ""),
             name=self.uid[-4:], keepalive_s=KEEPALIVE_S,
             on_push=lambda p: self.hass.loop.call_soon_threadsafe(self._on_push, s, p),
             on_lost=lambda e: self.hass.loop.call_soon_threadsafe(self._on_lost, s, e))

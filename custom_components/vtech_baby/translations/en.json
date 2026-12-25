@@ -28,7 +28,11 @@
         "description": "The camera's 20-character UID and its AV password, for example as printed by the cloud credentials helper (see [CREDENTIALS.md]({credentials})). The integration works out the security mode itself.",
         "data": {
           "uid": "Camera UID",
-          "av_password": "AV password"
+          "av_password": "AV password",
+          "host": "Camera IP address (optional)"
+        },
+        "data_description": {
+          "host": "Only if the camera is on another network that Home Assistant reaches through a router, for example 192.168.1.50. Give the camera a fixed address in the router. Leave empty if it is on Home Assistant's own network."
         }
       },
       "untested_model": {
@@ -55,7 +59,11 @@
         "title": "Re-pair {name}",
         "description": "The current AV password of camera {uid}.",
         "data": {
-          "av_password": "AV password"
+          "av_password": "AV password",
+          "host": "Camera IP address (optional)"
+        },
+        "data_description": {
+          "host": "Only if the camera is on another network that Home Assistant reaches through a router, for example 192.168.1.50. Give the camera a fixed address in the router. Leave empty if it is on Home Assistant's own network."
         }
       },
       "enhanced": {
@@ -100,7 +108,8 @@
       "module_unavailable": "The integration's protocol module could not be loaded; see the logs.",
       "unknown": "Unexpected error; see the logs.",
       "parent_not_connected": "The parent handset isn't connected to the camera. Switch it on, wait until it shows the picture, then try again.",
-      "must_confirm": "Tick this to go on."
+      "must_confirm": "Tick this to go on.",
+      "invalid_host": "Enter a private IPv4 address, such as 192.168.1.50, or leave it empty."
     },
     "abort": {
       "already_configured": "This camera is already configured (every camera in a pasted QR, if it holds several). If its credentials changed, use Reconfigure, or wait for Home Assistant to ask you to re-pair it (Settings → Repairs).",

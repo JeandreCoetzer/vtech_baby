@@ -7,10 +7,10 @@ from typing import Any
 from homeassistant.components.diagnostics import async_redact_data
 from homeassistant.core import HomeAssistant
 
-from .const import CONF_AUTHKEY, CONF_AV_PASSWORD, CONF_MAC, CONF_UID
+from .const import CONF_AUTHKEY, CONF_AV_PASSWORD, CONF_HOST, CONF_MAC, CONF_UID
 from .vtech_lan.errors import VtechError
 
-TO_REDACT = {CONF_UID, CONF_AV_PASSWORD, CONF_AUTHKEY, CONF_MAC, "unique_id", "title"}
+TO_REDACT = {CONF_UID, CONF_AV_PASSWORD, CONF_AUTHKEY, CONF_HOST, CONF_MAC, "unique_id", "title"}
 
 
 def _link_diagnostics(session) -> dict[str, Any] | None:
